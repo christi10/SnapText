@@ -64,10 +64,11 @@ This is reading an image, not a real copy. Check long identifiers, hashes and to
 When the clipboard does not reach the other machine, the keyboard still does. This hotkey sends the clipboard text as key presses to whatever window has focus.
 
 - Use it only where a normal paste is impossible. On the Mac itself, paste with ⌘V.
-- Line breaks are sent as Return and tabs as Tab. In a terminal every line runs as a command, in a chat box every line is sent as its own message, and in a form Tab moves to the next field. Try it in a plain text editor first.
+- Line breaks are sent as Shift+Return: a new line that does not send the message in a chat box and does not run the line in PowerShell. Some programs treat it differently (a spreadsheet moves up a cell, `cmd.exe` runs the line), so try it in a plain text editor first. Set `TYPE_NEWLINE_WITH_SHIFT` to `false` for plain Return.
+- Tabs are sent as Tab, which moves to the next field in a form.
 - Editors that auto-indent or auto-close brackets will mangle typed code.
 - Works with a Windows VM in Microsoft's Windows App. Characters are sent as Unicode; if they come out wrong there, set Connections → Keyboard Mode → Unicode. Other remote desktop clients are untested.
-- If characters go missing, raise `TYPE_DELAY_US` in `App.swift`.
+- If characters go missing, raise `TYPE_DELAY_US` in `App.swift`. If they go missing only at the start of a line, raise `TYPE_NEWLINE_DELAY_US`.
 
 ## Permissions
 
@@ -89,6 +90,8 @@ Everything is a constant at the top of `App.swift`. Rebuild after changing one.
 | `HOTKEY_KEYCODE`, `HOTKEY_MODIFIERS`, `HOTKEY_LABEL` | ⌘⇧2 | Capture hotkey |
 | `TYPE_HOTKEY_KEYCODE`, `TYPE_HOTKEY_MODIFIERS`, `TYPE_HOTKEY_LABEL` | ⌃⌥⌘V | Typing hotkey |
 | `TYPE_DELAY_US` | `8000` | Pause after each key event, in microseconds |
+| `TYPE_NEWLINE_WITH_SHIFT` | `true` | Send line breaks as Shift+Return instead of Return |
+| `TYPE_NEWLINE_DELAY_US` | `120000` | Extra pause after a line break, so the next keys are not dropped |
 | `CLAUDE_CANDIDATES` | `~/.local/bin/claude`, `~/.claude/local/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude` | Where the Claude Code CLI is looked for, in order, before asking the login shell |
 | `MODEL` | `sonnet` | Model that reads the screenshot |
 | `TIMEOUT_SECONDS` | `90` | Give up on Claude after this long |

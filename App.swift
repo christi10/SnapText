@@ -12,6 +12,10 @@ private let TYPE_HOTKEY_KEYCODE = UInt32(kVK_ANSI_V)
 private let TYPE_HOTKEY_MODIFIERS = UInt32(controlKey | optionKey | cmdKey)
 private let TYPE_HOTKEY_LABEL = "⌃⌥⌘V"
 private let TYPE_DELAY_US: UInt32 = 8_000 // pause after each key event; raise it if the VM drops characters
+// Line breaks go as Shift+Return: a new line that does not send the message in a chat box or run the line in PowerShell.
+// Set to false for plain Return (needed for typing table rows into a spreadsheet).
+private let TYPE_NEWLINE_WITH_SHIFT = true
+private let TYPE_NEWLINE_DELAY_US: UInt32 = 120_000 // extra pause after a line break; apps drop the next keys while they handle it
 
 // Where the Claude Code CLI is looked for, in order. If none exists, the login shell is asked (`command -v claude`).
 private let CLAUDE_CANDIDATES = ["~/.local/bin/claude", "~/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
@@ -137,7 +141,7 @@ private final class CancelFlag: @unchecked Sendable {
     var cancelled = false
 }
 
-// Sends the text as key presses. Return and Tab go as real keys, everything else as a Unicode character.
+// Sends the text as key presses. Line breaks and Tab go as real keys, everything else as a Unicode character.
 private func typeText(_ text: String, cancel: CancelFlag) async {
     await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
         DispatchQueue.global(qos: .userInitiated).async {
@@ -148,25 +152,35 @@ private func typeText(_ text: String, cancel: CancelFlag) async {
                 usleep(20_000)
             }
             let src = CGEventSource(stateID: .combinedSessionState)
+            func post(_ key: Int, _ down: Bool, flags: CGEventFlags = [], utf16: [UniChar] = []) {
+                guard let e = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(key), keyDown: down) else { return }
+                e.flags = flags
+                if !utf16.isEmpty {
+                    e.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+                }
+                e.post(tap: .cghidEventTap)
+                usleep(TYPE_DELAY_US)
+            }
             for ch in text {
                 if cancel.cancelled { break }
-                var key: CGKeyCode = 0
-                var utf16: [UniChar] = []
                 if ch == "\n" || ch == "\r\n" || ch == "\r" {
-                    key = CGKeyCode(kVK_Return)
-                } else if ch == "\t" {
-                    key = CGKeyCode(kVK_Tab)
-                } else {
-                    utf16 = Array(String(ch).utf16)
-                }
-                for down in [true, false] {
-                    guard let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down) else { continue }
-                    e.flags = []
-                    if !utf16.isEmpty {
-                        e.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+                    if TYPE_NEWLINE_WITH_SHIFT {
+                        post(kVK_Shift, true, flags: .maskShift)
+                        post(kVK_Return, true, flags: .maskShift)
+                        post(kVK_Return, false, flags: .maskShift)
+                        post(kVK_Shift, false)
+                    } else {
+                        post(kVK_Return, true)
+                        post(kVK_Return, false)
                     }
-                    e.post(tap: .cghidEventTap)
-                    usleep(TYPE_DELAY_US)
+                    usleep(TYPE_NEWLINE_DELAY_US)
+                } else if ch == "\t" {
+                    post(kVK_Tab, true)
+                    post(kVK_Tab, false)
+                } else {
+                    let utf16 = Array(String(ch).utf16)
+                    post(0, true, utf16: utf16)
+                    post(0, false, utf16: utf16)
                 }
             }
             cont.resume()
