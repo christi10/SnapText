@@ -28,7 +28,7 @@ To start it at login, add `SnapText.app` in System Settings → General → Logi
 | Hotkey | What it does |
 |---|---|
 | ⌘⇧2 | Select a region. Its text goes to the clipboard. Space switches to whole-window selection, Esc cancels. |
-| ⌃⌥⌘V | Types the clipboard into the focused window, key by key. Press it again to stop. Experimental. |
+| ⌃⌥⌘V | Types the clipboard into the focused window, key by key. Press it again to stop. |
 
 The menu bar icon shows the state: hourglass while Claude reads, a tick and a sound when the text is on the clipboard, a keyboard while typing, a warning triangle on an error. The error text is in the menu, with a **Copy again** item for the last result.
 
@@ -47,7 +47,7 @@ When the clipboard does not reach the other machine, the keyboard still does. Th
 
 - Line breaks are sent as Return and tabs as Tab. In a terminal every line runs as a command, and in a form Tab moves to the next field. Try it in a plain text editor first.
 - Editors that auto-indent or auto-close brackets will mangle typed code.
-- Characters are sent as Unicode. A remote desktop client must pass Unicode input through; in Microsoft's Windows App that is Connections → Keyboard Mode → Unicode. This has not been tested across clients.
+- Works with a Windows VM in Microsoft's Windows App. Characters are sent as Unicode; if they come out wrong there, set Connections → Keyboard Mode → Unicode. Other remote desktop clients are untested.
 - If characters go missing, raise `TYPE_DELAY_US` in `App.swift`.
 
 ## Permissions
