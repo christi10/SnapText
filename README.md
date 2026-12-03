@@ -68,6 +68,7 @@ When the clipboard does not reach the other machine, the keyboard still does. Th
 - Tabs are sent as Tab, which moves to the next field in a form.
 - Editors that auto-indent or auto-close brackets will mangle typed code.
 - Works with a Windows VM in Microsoft's Windows App. Characters are sent as Unicode; if they come out wrong there, set Connections → Keyboard Mode → Unicode. Other remote desktop clients are untested.
+- Text is sent in blocks of 16 characters, so a page appears in a second or two instead of letter by letter. If the receiving app shows only the first character of each block, set `TYPE_CHUNK_UNITS` to `1`.
 - If characters go missing, raise `TYPE_DELAY_US` in `App.swift`. If they go missing only at the start of a line, raise `TYPE_NEWLINE_DELAY_US`.
 
 ## Permissions
@@ -89,9 +90,10 @@ Everything is a constant at the top of `App.swift`. Rebuild after changing one.
 |---|---|---|
 | `HOTKEY_KEYCODE`, `HOTKEY_MODIFIERS`, `HOTKEY_LABEL` | ⌘⇧2 | Capture hotkey |
 | `TYPE_HOTKEY_KEYCODE`, `TYPE_HOTKEY_MODIFIERS`, `TYPE_HOTKEY_LABEL` | ⌃⌥⌘V | Typing hotkey |
-| `TYPE_DELAY_US` | `8000` | Pause after each key event, in microseconds |
+| `TYPE_DELAY_US` | `4000` | Pause after each key event, in microseconds |
+| `TYPE_CHUNK_UNITS` | `16` | Characters carried by one key event. `1` types letter by letter |
 | `TYPE_NEWLINE_WITH_SHIFT` | `true` | Send line breaks as Shift+Return instead of Return |
-| `TYPE_NEWLINE_DELAY_US` | `120000` | Extra pause after a line break, so the next keys are not dropped |
+| `TYPE_NEWLINE_DELAY_US` | `50000` | Extra pause after a line break, so the next keys are not dropped |
 | `CLAUDE_CANDIDATES` | `~/.local/bin/claude`, `~/.claude/local/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude` | Where the Claude Code CLI is looked for, in order, before asking the login shell |
 | `MODEL` | `sonnet` | Model that reads the screenshot |
 | `TIMEOUT_SECONDS` | `90` | Give up on Claude after this long |

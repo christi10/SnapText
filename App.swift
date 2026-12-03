@@ -11,11 +11,14 @@ private let HOTKEY_LABEL = "⌘⇧2"
 private let TYPE_HOTKEY_KEYCODE = UInt32(kVK_ANSI_V)
 private let TYPE_HOTKEY_MODIFIERS = UInt32(controlKey | optionKey | cmdKey)
 private let TYPE_HOTKEY_LABEL = "⌃⌥⌘V"
-private let TYPE_DELAY_US: UInt32 = 8_000 // pause after each key event; raise it if the VM drops characters
+private let TYPE_DELAY_US: UInt32 = 4_000 // pause after each key event; raise it if the VM drops characters
+// Characters carried by one key event. More is faster and the text appears in blocks instead of letter by letter.
+// Set to 1 if the receiving app shows only the first character of each block.
+private let TYPE_CHUNK_UNITS = 16
 // Line breaks go as Shift+Return: a new line that does not send the message in a chat box or run the line in PowerShell.
 // Set to false for plain Return (needed for typing table rows into a spreadsheet).
 private let TYPE_NEWLINE_WITH_SHIFT = true
-private let TYPE_NEWLINE_DELAY_US: UInt32 = 120_000 // extra pause after a line break; apps drop the next keys while they handle it
+private let TYPE_NEWLINE_DELAY_US: UInt32 = 50_000 // extra pause after a line break; apps drop the next keys while they handle it
 
 // Where the Claude Code CLI is looked for, in order. If none exists, the login shell is asked (`command -v claude`).
 private let CLAUDE_CANDIDATES = ["~/.local/bin/claude", "~/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
@@ -161,9 +164,17 @@ private func typeText(_ text: String, cancel: CancelFlag) async {
                 e.post(tap: .cghidEventTap)
                 usleep(TYPE_DELAY_US)
             }
+            var chunk: [UniChar] = []
+            func flush() {
+                guard !chunk.isEmpty else { return }
+                post(0, true, utf16: chunk)
+                post(0, false, utf16: chunk)
+                chunk.removeAll()
+            }
             for ch in text {
                 if cancel.cancelled { break }
                 if ch == "\n" || ch == "\r\n" || ch == "\r" {
+                    flush()
                     if TYPE_NEWLINE_WITH_SHIFT {
                         post(kVK_Shift, true, flags: .maskShift)
                         post(kVK_Return, true, flags: .maskShift)
@@ -175,14 +186,16 @@ private func typeText(_ text: String, cancel: CancelFlag) async {
                     }
                     usleep(TYPE_NEWLINE_DELAY_US)
                 } else if ch == "\t" {
+                    flush()
                     post(kVK_Tab, true)
                     post(kVK_Tab, false)
                 } else {
                     let utf16 = Array(String(ch).utf16)
-                    post(0, true, utf16: utf16)
-                    post(0, false, utf16: utf16)
+                    if chunk.count + utf16.count > TYPE_CHUNK_UNITS { flush() }
+                    chunk += utf16
                 }
             }
+            if !cancel.cancelled { flush() }
             cont.resume()
         }
     }
