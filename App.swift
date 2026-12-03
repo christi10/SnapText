@@ -7,6 +7,9 @@ private let HOTKEY_KEYCODE = UInt32(kVK_ANSI_2)
 private let HOTKEY_MODIFIERS = UInt32(cmdKey | shiftKey)
 private let HOTKEY_LABEL = "⌘⇧2"
 
+// Colour of the selection frame and pointer, so it is never mistaken for the system screenshot tool.
+private let SELECTION_COLOR = NSColor(red: 0.49, green: 0.36, blue: 1.0, alpha: 1)
+
 // Hotkey that types the clipboard into the focused window (the VM): ⌃⌥⌘V.
 private let TYPE_HOTKEY_KEYCODE = UInt32(kVK_ANSI_V)
 private let TYPE_HOTKEY_MODIFIERS = UInt32(controlKey | optionKey | cmdKey)
@@ -201,6 +204,147 @@ private func typeText(_ text: String, cancel: CancelFlag) async {
     }
 }
 
+private final class OverlayWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+}
+
+// Covers one screen: dims it, shows the SnapText pointer and draws the selection frame while dragging.
+private final class SelectionView: NSView {
+    var onFinish: ((NSRect?) -> Void)?
+    private var start: NSPoint?
+    private var current: NSPoint?
+    private var mouse: NSPoint?
+
+    private static let pointer: NSCursor = {
+        let size = NSSize(width: 32, height: 32)
+        let image = NSImage(size: size, flipped: false) { _ in
+            let cross = NSBezierPath()
+            cross.move(to: NSPoint(x: 16, y: 3)); cross.line(to: NSPoint(x: 16, y: 29))
+            cross.move(to: NSPoint(x: 3, y: 16)); cross.line(to: NSPoint(x: 29, y: 16))
+            NSColor.white.setStroke(); cross.lineWidth = 4; cross.stroke()
+            SELECTION_COLOR.setStroke(); cross.lineWidth = 2; cross.stroke()
+            let badge = NSRect(x: 19, y: 1, width: 12, height: 12)
+            SELECTION_COLOR.setFill(); NSBezierPath(roundedRect: badge, xRadius: 3, yRadius: 3).fill()
+            let t = NSAttributedString(string: "T", attributes: [.font: NSFont.boldSystemFont(ofSize: 10), .foregroundColor: NSColor.white])
+            t.draw(at: NSPoint(x: badge.midX - t.size().width / 2, y: badge.midY - t.size().height / 2))
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: 16, y: 16))
+    }()
+
+    private var selection: NSRect? {
+        guard let start, let current else { return nil }
+        return NSRect(x: min(start.x, current.x), y: min(start.y, current.y), width: abs(start.x - current.x), height: abs(start.y - current.y))
+            .intersection(bounds)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: Self.pointer) }
+
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect], owner: self))
+    }
+
+    // The cursor rect alone is not applied reliably to an overlay window, so the pointer is also set on every move.
+    override func mouseEntered(with event: NSEvent) { Self.pointer.set() }
+    override func mouseMoved(with event: NSEvent) { Self.pointer.set(); mouse = convert(event.locationInWindow, from: nil); needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { mouse = nil; needsDisplay = true }
+    override func mouseDown(with event: NSEvent) { Self.pointer.set(); start = convert(event.locationInWindow, from: nil); current = start; needsDisplay = true }
+    override func mouseDragged(with event: NSEvent) { Self.pointer.set(); current = convert(event.locationInWindow, from: nil); needsDisplay = true }
+    override func rightMouseDown(with event: NSEvent) { onFinish?(nil) }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let rect = selection, rect.width >= 4, rect.height >= 4, let window else { onFinish?(nil); return }
+        onFinish?(window.convertToScreen(convert(rect, to: nil)))
+    }
+
+    private func drawLabel(_ text: String, near point: NSPoint) {
+        let label = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white])
+        let size = label.size()
+        var box = NSRect(x: point.x, y: point.y, width: size.width + 16, height: size.height + 8)
+        box.origin.x = max(4, min(box.origin.x, bounds.maxX - box.width - 4))
+        box.origin.y = max(4, min(box.origin.y, bounds.maxY - box.height - 4))
+        SELECTION_COLOR.setFill()
+        NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+        label.draw(at: NSPoint(x: box.minX + 8, y: box.minY + 4))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.3).setFill()
+        bounds.fill()
+        if let rect = selection {
+            NSColor.clear.setFill()
+            rect.fill(using: .copy)
+            SELECTION_COLOR.setStroke()
+            let frame = NSBezierPath(rect: rect.insetBy(dx: -1, dy: -1))
+            frame.lineWidth = 2
+            frame.setLineDash([6, 3], count: 2, phase: 0)
+            frame.stroke()
+            drawLabel("SnapText  \(Int(rect.width)) × \(Int(rect.height))", near: NSPoint(x: rect.minX, y: rect.maxY + 6))
+        } else if let mouse {
+            drawLabel("SnapText — drag to copy text · Esc cancels", near: NSPoint(x: mouse.x + 18, y: mouse.y - 34))
+        }
+    }
+}
+
+// SnapText's own region picker. Returns the rectangle in screencapture's coordinates (points, origin top-left of the main screen).
+@MainActor
+final class SelectionOverlay {
+    static let shared = SelectionOverlay()
+
+    private var windows: [NSWindow] = []
+    private var continuation: CheckedContinuation<CGRect?, Never>?
+    private var previousApp: NSRunningApplication?
+    private var escHotKey: EventHotKeyRef?
+
+    func select() async -> CGRect? {
+        await withCheckedContinuation { cont in
+            continuation = cont
+            previousApp = NSWorkspace.shared.frontmostApplication
+            for screen in NSScreen.screens {
+                let w = OverlayWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+                w.isReleasedWhenClosed = false
+                w.level = .screenSaver
+                w.isOpaque = false
+                w.backgroundColor = .clear
+                w.hasShadow = false
+                w.acceptsMouseMovedEvents = true
+                w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+                let view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
+                view.onFinish = { [weak self] rect in self?.finish(rect) }
+                w.contentView = view
+                w.setFrame(screen.frame, display: true)
+                w.orderFrontRegardless()
+                windows.append(w)
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            (windows.first { $0.frame.contains(NSEvent.mouseLocation) } ?? windows.first)?.makeKey()
+            // Esc as a hotkey, so it cancels even if this app did not get keyboard focus.
+            let id = EventHotKeyID(signature: OSType(0x534E_5054), id: 3)
+            RegisterEventHotKey(UInt32(kVK_Escape), 0, id, GetApplicationEventTarget(), 0, &escHotKey)
+        }
+    }
+
+    func cancel() { finish(nil) }
+
+    private func finish(_ cocoaRect: NSRect?) {
+        guard let cont = continuation else { return }
+        continuation = nil
+        if let escHotKey { UnregisterEventHotKey(escHotKey) }
+        escHotKey = nil
+        windows.forEach { $0.orderOut(nil) }
+        windows = []
+        previousApp?.activate(options: [])
+        previousApp = nil
+        guard let r = cocoaRect, let mainHeight = NSScreen.screens.first?.frame.height else {
+            cont.resume(returning: nil)
+            return
+        }
+        cont.resume(returning: CGRect(x: r.minX, y: mainHeight - r.maxY, width: r.width, height: r.height))
+    }
+}
+
 @MainActor
 final class SnapStore: ObservableObject {
     static let shared = SnapStore()
@@ -283,13 +427,21 @@ final class SnapStore: ObservableObject {
         defer { try? FileManager.default.removeItem(at: png) }
 
         // `open SnapText.app --args --selftest` captures a fixed corner of the screen instead of asking for a selection.
-        let shotArgs = SELFTEST ? ["-x", "-R", "0,0,900,500", png.path] : ["-i", "-x", png.path]
+        var region = "0,0,900,500"
+        if !SELFTEST {
+            guard let rect = await SelectionOverlay.shared.select() else {
+                log("selection cancelled")
+                return
+            }
+            region = "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height))"
+            try? await Task.sleep(nanoseconds: 150_000_000) // let the overlay leave the screen before the shot
+        }
+        let shotArgs = ["-x", "-R", region, png.path]
         let shot = await runProcess("/usr/sbin/screencapture", shotArgs)
         let size = (try? FileManager.default.attributesOfItem(atPath: png.path)[.size] as? Int) ?? nil
         let shotErr = shot.err.trimmingCharacters(in: .whitespacesAndNewlines)
         log("screencapture status=\(shot.status) file=\(size.map { "\($0) bytes" } ?? "none") stderr=\(shotErr)")
         guard size != nil else {
-            // Esc leaves no file and no message; anything on stderr is a real failure (usually Screen Recording permission).
             if !shotErr.isEmpty {
                 error = "Screenshot failed: \(shotErr) — check System Settings → Privacy & Security → Screen Recording"
                 phase = .failed
@@ -395,7 +547,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let id = hk.id
             log("hotkey id=\(id)")
             Task { @MainActor in
-                if id == 2 { SnapStore.shared.typeClipboard() } else { SnapStore.shared.capture() }
+                switch id {
+                case 2: SnapStore.shared.typeClipboard()
+                case 3: SelectionOverlay.shared.cancel()
+                default: SnapStore.shared.capture()
+                }
             }
             return noErr
         }, 1, &spec, nil, nil)

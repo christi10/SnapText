@@ -2,7 +2,7 @@
 
 A macOS menu bar app that turns a screenshot into text on your clipboard.
 
-Press **⌘⇧2**, drag a region (the same crosshair as ⌘⇧4), and about three seconds later the text in that region is on the clipboard. Claude reads the image, so it handles code, tables, mixed languages and screens that plain OCR struggles with.
+Press **⌘⇧2**, drag a region, and about three seconds later the text in that region is on the clipboard. Claude reads the image, so it handles code, tables, mixed languages and screens that plain OCR struggles with.
 
 It is meant for text you can see but cannot copy: a remote desktop or VM without clipboard sharing, a video call, an image, a PDF scan.
 
@@ -44,8 +44,10 @@ To start it at login, add `SnapText.app` in System Settings → General → Logi
 
 | Hotkey | What it does |
 |---|---|
-| ⌘⇧2 | Select a region. Its text goes to the clipboard. Space switches to whole-window selection, Esc cancels. |
+| ⌘⇧2 | Select a region. Its text goes to the clipboard. Esc or a right-click cancels. |
 | ⌃⌥⌘V | Types the clipboard into the focused window, key by key. Press it again to stop. |
+
+The selection does not look like the system screenshot tool, so you always know which one you started: the screen dims, the pointer is a violet crosshair with a **T** badge, and the region gets a dashed violet frame labelled `SnapText` with its size.
 
 The menu bar icon shows the state: hourglass while Claude reads, a tick and a sound when the text is on the clipboard, a keyboard while typing, a warning triangle on an error. The error text is in the menu, with a **Copy again** item for the last result.
 
@@ -89,6 +91,7 @@ Everything is a constant at the top of `App.swift`. Rebuild after changing one.
 | Constant | Default | Meaning |
 |---|---|---|
 | `HOTKEY_KEYCODE`, `HOTKEY_MODIFIERS`, `HOTKEY_LABEL` | ⌘⇧2 | Capture hotkey |
+| `SELECTION_COLOR` | violet | Colour of the selection frame, pointer and labels |
 | `TYPE_HOTKEY_KEYCODE`, `TYPE_HOTKEY_MODIFIERS`, `TYPE_HOTKEY_LABEL` | ⌃⌥⌘V | Typing hotkey |
 | `TYPE_DELAY_US` | `4000` | Pause after each key event, in microseconds |
 | `TYPE_CHUNK_UNITS` | `16` | Characters carried by one key event. `1` types letter by letter |
@@ -132,7 +135,7 @@ This captures a fixed corner of the main screen, sends it to Claude and puts the
 One Swift file, built with `swiftc`, no dependencies.
 
 1. A Carbon hotkey (`RegisterEventHotKey`) fires.
-2. `/usr/sbin/screencapture -i -x` writes the selected region to a temp PNG.
+2. SnapText's own overlay lets you drag a region, then `/usr/sbin/screencapture -x -R` writes that region to a temp PNG.
 3. `claude -p` transcribes it under the transcription prompt:
    - **Fast path:** the PNG is sent inside the request (`--input-format stream-json`), with no tools and without your user-level hooks and plugins. About 3 seconds for a typical region.
    - **Fallback:** if that fails, or the PNG is over `INLINE_MAX_BYTES`, Claude reads the file with the `Read` tool under your normal settings. Slower (4–8 seconds), but it resizes large images.
