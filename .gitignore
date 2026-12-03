@@ -4,3 +4,4 @@ SnapText.app/
 *.p12
 *.pem
 *.mobileprovision
+dist/

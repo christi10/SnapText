@@ -2,24 +2,41 @@
 
 A macOS menu bar app that turns a screenshot into text on your clipboard.
 
-Press **⌘⇧2**, drag a region (the same crosshair as ⌘⇧4), and a few seconds later the text in that region is on the clipboard. Claude reads the image, so it handles code, tables, mixed languages and screens that plain OCR struggles with.
+Press **⌘⇧2**, drag a region (the same crosshair as ⌘⇧4), and about three seconds later the text in that region is on the clipboard. Claude reads the image, so it handles code, tables, mixed languages and screens that plain OCR struggles with.
 
 It is meant for text you can see but cannot copy: a remote desktop or VM without clipboard sharing, a video call, an image, a PDF scan.
 
 ## Requirements
 
 - macOS 13 or later
-- Xcode command line tools (`swiftc`)
-- [Claude Code](https://claude.com/claude-code) installed at `~/.local/bin/claude` and signed in. SnapText calls `claude -p` and uses that sign-in. It needs no API key and stores no credentials.
+- [Claude Code](https://claude.com/claude-code), installed and signed in. SnapText calls `claude -p` and uses that sign-in. It needs no API key and stores no credentials. The CLI is found automatically in the usual install locations, or through your login shell.
 
-## Build and run
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/christi10/SnapText/main/install.sh | bash
+```
+
+This downloads the latest release into `/Applications` and opens it. The app runs on Apple Silicon and Intel.
+
+There is no window and no Dock icon. Look for the viewfinder icon in the menu bar. Then press ⌘⇧2 and allow Screen Recording when macOS asks.
+
+To install by hand instead, download `SnapText.zip` from [Releases](https://github.com/christi10/SnapText/releases) and unzip it. The app is not notarized, so a copy downloaded with a browser is blocked by macOS until you clear the quarantine flag:
+
+```bash
+xattr -dr com.apple.quarantine SnapText.app
+```
+
+To update, run the install command again. The release build is signed ad hoc, so macOS asks for the permissions again after each update (see Troubleshooting if a toggle is on but the app is still refused).
+
+## Build from source
+
+Needs the Xcode command line tools (`xcode-select --install`).
 
 ```bash
 ./build.sh
 open SnapText.app
 ```
-
-There is no window and no Dock icon. Look for the viewfinder icon in the menu bar.
 
 To start it at login, add `SnapText.app` in System Settings → General → Login Items.
 
@@ -59,7 +76,7 @@ macOS asks for each one the first time it is needed. Grant it, then accept **Qui
 | Screen & System Audio Recording | ⌘⇧2 |
 | Accessibility | ⌃⌥⌘V |
 
-`build.sh` signs the app with your Apple Development certificate when you have one, so the grants survive rebuilds. Without one it signs ad hoc, and macOS asks again after every rebuild.
+When you build from source, `build.sh` signs the app with your Apple Development certificate if you have one, so the grants survive rebuilds. Without one it signs ad hoc, and macOS asks again after every rebuild.
 
 ## Configuration
 
@@ -70,20 +87,23 @@ Everything is a constant at the top of `App.swift`. Rebuild after changing one.
 | `HOTKEY_KEYCODE`, `HOTKEY_MODIFIERS`, `HOTKEY_LABEL` | ⌘⇧2 | Capture hotkey |
 | `TYPE_HOTKEY_KEYCODE`, `TYPE_HOTKEY_MODIFIERS`, `TYPE_HOTKEY_LABEL` | ⌃⌥⌘V | Typing hotkey |
 | `TYPE_DELAY_US` | `8000` | Pause after each key event, in microseconds |
-| `CLAUDE_BIN` | `~/.local/bin/claude` | Path to the Claude Code CLI |
+| `CLAUDE_CANDIDATES` | `~/.local/bin/claude`, `~/.claude/local/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude` | Where the Claude Code CLI is looked for, in order, before asking the login shell |
 | `MODEL` | `sonnet` | Model that reads the screenshot |
 | `TIMEOUT_SECONDS` | `90` | Give up on Claude after this long |
+| `INLINE_MAX_BYTES` | `3000000` | Screenshots larger than this take the slower path (see How it works) |
 | `SYSTEM_PROMPT` | | The transcription rules |
 
 ## Troubleshooting
 
-Each step writes one line to `~/Library/Logs/SnapText.log`: the hotkey, the screenshot result, and Claude's exit status, duration and character count. The captured text itself is never logged.
+Each step writes one line to `~/Library/Logs/SnapText.log`: the hotkey, the screenshot result, and Claude's exit status, duration and character count (`claude inline` for the fast path, `claude read` for the fallback). The captured text itself is never logged.
 
 | Symptom | Cause and fix |
 |---|---|
 | Nothing happens after selecting, log says `no Screen Recording permission` | Grant Screen Recording, then Quit & Reopen. |
 | The toggle is on but the log still says no permission | The grant belongs to an older build's signature. Run `tccutil reset ScreenCapture local.kristjantabakou.snaptext`, press ⌘⇧2 and grant it again. |
 | Warning triangle after the hourglass | Open the menu for the message. Most often the Claude Code sign-in has expired: run `claude auth login`. |
+| Menu says `Claude Code CLI not found` | Install Claude Code, or add its path to `CLAUDE_CANDIDATES` and rebuild. |
+| Every capture takes 6 seconds or more, log shows `claude read` after each `claude inline` | The fast path fails on your setup and the fallback does the work. It usually means your Claude sign-in is configured in your user settings. |
 | No log line when you press the hotkey | Another app owns the shortcut. Change the hotkey constants. |
 
 To test the whole chain without selecting anything:
@@ -98,7 +118,7 @@ This captures a fixed corner of the main screen, sends it to Claude and puts the
 
 - The screenshot is sent to Anthropic through your Claude Code account. Do not capture anything you would not paste into a Claude Code session.
 - The PNG is written to the temp folder and deleted as soon as Claude answers.
-- Claude runs with only the `Read` tool, no MCP servers, and no saved session.
+- Claude runs with no tools (or only `Read` on the fallback path), no MCP servers, and no saved session.
 
 ## How it works
 
@@ -106,5 +126,9 @@ One Swift file, built with `swiftc`, no dependencies.
 
 1. A Carbon hotkey (`RegisterEventHotKey`) fires.
 2. `/usr/sbin/screencapture -i -x` writes the selected region to a temp PNG.
-3. `claude -p` reads the PNG with the `Read` tool under the transcription prompt.
+3. `claude -p` transcribes it under the transcription prompt:
+   - **Fast path:** the PNG is sent inside the request (`--input-format stream-json`), with no tools and without your user-level hooks and plugins. About 3 seconds for a typical region.
+   - **Fallback:** if that fails, or the PNG is over `INLINE_MAX_BYTES`, Claude reads the file with the `Read` tool under your normal settings. Slower (4–8 seconds), but it resizes large images.
 4. The reply is put on `NSPasteboard`.
+
+`release.sh <version>` builds the universal app and publishes it as a GitHub release.
