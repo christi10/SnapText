@@ -51,7 +51,8 @@ The menu bar icon shows the state: hourglass while Claude reads, a tick and a so
 
 ### What ends up on the clipboard
 
-- Text verbatim, with line breaks and indentation kept
+- Text verbatim. Code, logs, command output and lists keep their line breaks and indentation
+- A paragraph that is only wrapped by the window width comes out as a single line
 - Tables as tab-separated rows, so they paste into a spreadsheet as cells
 - Non-text details that matter (a ticked checkbox, an error icon) in `[square brackets]`
 - `�` in place of a character Claude could not read
@@ -62,7 +63,8 @@ This is reading an image, not a real copy. Check long identifiers, hashes and to
 
 When the clipboard does not reach the other machine, the keyboard still does. This hotkey sends the clipboard text as key presses to whatever window has focus.
 
-- Line breaks are sent as Return and tabs as Tab. In a terminal every line runs as a command, and in a form Tab moves to the next field. Try it in a plain text editor first.
+- Use it only where a normal paste is impossible. On the Mac itself, paste with ⌘V.
+- Line breaks are sent as Return and tabs as Tab. In a terminal every line runs as a command, in a chat box every line is sent as its own message, and in a form Tab moves to the next field. Try it in a plain text editor first.
 - Editors that auto-indent or auto-close brackets will mangle typed code.
 - Works with a Windows VM in Microsoft's Windows App. Characters are sent as Unicode; if they come out wrong there, set Connections → Keyboard Mode → Unicode. Other remote desktop clients are untested.
 - If characters go missing, raise `TYPE_DELAY_US` in `App.swift`.

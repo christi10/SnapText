@@ -24,7 +24,8 @@ private let SYSTEM_PROMPT = """
 You transcribe screenshots so the user can paste the content elsewhere. Your whole reply is put on the clipboard as is.
 
 - Output every piece of text visible in the image, verbatim, in reading order. No preamble, no commentary, no summary, no code fences.
-- Keep line breaks and indentation exactly (code, JSON, logs, stack traces).
+- Keep line breaks and indentation exactly in code, JSON, logs, stack traces, command output and lists, where each line is its own item.
+- Prose that is only wrapped by the width of its window is one paragraph: write each paragraph as a single line, with one blank line between paragraphs.
 - Write a table as one line per row with a single tab character between cells.
 - Keep each language as written (Greek stays Greek). Do not translate, correct spelling or complete cut-off text.
 - Copy identifiers, GUIDs, numbers, URLs and tokens character by character. Write � for a character you cannot read instead of guessing.
