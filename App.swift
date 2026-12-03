@@ -13,9 +13,12 @@ private let TYPE_HOTKEY_MODIFIERS = UInt32(controlKey | optionKey | cmdKey)
 private let TYPE_HOTKEY_LABEL = "⌃⌥⌘V"
 private let TYPE_DELAY_US: UInt32 = 8_000 // pause after each key event; raise it if the VM drops characters
 
-private let CLAUDE_BIN = NSHomeDirectory() + "/.local/bin/claude"
+// Where the Claude Code CLI is looked for, in order. If none exists, the login shell is asked (`command -v claude`).
+private let CLAUDE_CANDIDATES = ["~/.local/bin/claude", "~/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
 private let MODEL = "sonnet"
 private let TIMEOUT_SECONDS: TimeInterval = 90
+// Screenshots up to this size go to Claude inside the request (fast). Larger ones are read with the Read tool, which resizes them.
+private let INLINE_MAX_BYTES = 3_000_000
 
 private let SYSTEM_PROMPT = """
 You transcribe screenshots so the user can paste the content elsewhere. Your whole reply is put on the clipboard as is.
@@ -56,14 +59,15 @@ private final class DataBox: @unchecked Sendable {
     var data = Data()
 }
 
-private func runProcess(_ path: String, _ args: [String], cwd: URL? = nil, timeout: TimeInterval? = nil) async -> ProcResult {
+private func runProcess(_ path: String, _ args: [String], cwd: URL? = nil, timeout: TimeInterval? = nil, stdinFile: URL? = nil, env: [String: String]? = nil) async -> ProcResult {
     await withCheckedContinuation { cont in
         DispatchQueue.global().async {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: path)
             p.arguments = args
             p.currentDirectoryURL = cwd
-            p.standardInput = FileHandle.nullDevice
+            p.standardInput = stdinFile.flatMap { try? FileHandle(forReadingFrom: $0) } ?? FileHandle.nullDevice
+            if let env { p.environment = env }
             let out = Pipe()
             let err = Pipe()
             p.standardOutput = out
@@ -97,6 +101,35 @@ private func runProcess(_ path: String, _ args: [String], cwd: URL? = nil, timeo
             ))
         }
     }
+}
+
+private func findClaude() async -> String? {
+    for candidate in CLAUDE_CANDIDATES {
+        let path = (candidate as NSString).expandingTildeInPath
+        if FileManager.default.isExecutableFile(atPath: path) { return path }
+    }
+    let r = await runProcess("/bin/zsh", ["-lic", "command -v claude"], timeout: 10)
+    return r.out.split(whereSeparator: \.isNewline).map(String.init)
+        .last { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }
+}
+
+// An app started from Finder has a bare PATH; a claude installed with npm needs `node` next to it.
+private func claudeEnvironment(_ claude: String) -> [String: String] {
+    var env = ProcessInfo.processInfo.environment
+    let dir = (claude as NSString).deletingLastPathComponent
+    env["PATH"] = "\(dir):/opt/homebrew/bin:/usr/local/bin:\(env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")"
+    return env
+}
+
+// The reply text from `--output-format stream-json`: the `result` line, unless it reports an error.
+private func streamResult(_ output: String) -> String? {
+    for line in output.split(whereSeparator: \.isNewline) {
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              obj["type"] as? String == "result" else { continue }
+        if obj["is_error"] as? Bool == true { return nil }
+        return (obj["result"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    return nil
 }
 
 private final class CancelFlag: @unchecked Sendable {
@@ -152,6 +185,7 @@ final class SnapStore: ObservableObject {
 
     private var busy = false
     private var typingCancel: CancelFlag?
+    private var claudePath: String?
 
     var icon: String {
         switch phase {
@@ -238,20 +272,58 @@ final class SnapStore: ObservableObject {
 
         phase = .working
         error = nil
-        let started = Date()
-        let r = await runProcess(CLAUDE_BIN, [
-            "-p", "Read the image file at \(png.path) and transcribe it.",
+        if claudePath == nil || !FileManager.default.isExecutableFile(atPath: claudePath!) {
+            claudePath = await findClaude()
+        }
+        guard let claude = claudePath else {
+            log("claude not found")
+            error = "Claude Code CLI not found. Install it and sign in: https://claude.com/claude-code"
+            phase = .failed
+            NSSound(named: "Basso")?.play()
+            return
+        }
+        let env = claudeEnvironment(claude)
+        let common = [
             "--model", MODEL,
-            "--tools", "Read",
-            "--allowedTools", "Read",
             "--system-prompt", SYSTEM_PROMPT,
             "--strict-mcp-config",
             "--disable-slash-commands",
             "--no-session-persistence",
-        ], cwd: dir, timeout: TIMEOUT_SECONDS)
+        ]
 
-        let text = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
-        log("claude status=\(r.status) timedOut=\(r.timedOut) seconds=\(Int(Date().timeIntervalSince(started))) chars=\(text.count) stderr=\(r.err.trimmingCharacters(in: .whitespacesAndNewlines))")
+        // Fast path: the image travels inside the request, with no tools and without the user's hooks and plugins.
+        var text = ""
+        var r = ProcResult(status: 0, timedOut: false, out: "", err: "")
+        var started = Date()
+        if let size, size <= INLINE_MAX_BYTES, let image = try? Data(contentsOf: png) {
+            let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": [
+                ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": image.base64EncodedString()]],
+                ["type": "text", "text": "Transcribe this screenshot."],
+            ]]]
+            let input = dir.appendingPathComponent("snaptext-\(UUID().uuidString).jsonl")
+            defer { try? FileManager.default.removeItem(at: input) }
+            if let json = try? JSONSerialization.data(withJSONObject: message), (try? json.write(to: input)) != nil {
+                r = await runProcess(claude, [
+                    "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                    "--tools", "", "--setting-sources", "project",
+                ] + common, cwd: dir, timeout: TIMEOUT_SECONDS, stdinFile: input, env: env)
+                text = streamResult(r.out) ?? ""
+                log("claude inline status=\(r.status) timedOut=\(r.timedOut) seconds=\(String(format: "%.1f", Date().timeIntervalSince(started))) chars=\(text.count)")
+            }
+        }
+
+        // Fallback: Claude reads the file itself, with the user's normal settings. Slower, but it resizes big images
+        // and works when the sign-in comes from the user's own settings.
+        if text.isEmpty {
+            started = Date()
+            r = await runProcess(claude, [
+                "-p", "Read the image file at \(png.path) and transcribe it.",
+                "--tools", "Read", "--allowedTools", "Read",
+            ] + common, cwd: dir, timeout: TIMEOUT_SECONDS, env: env)
+            text = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+            log("claude read status=\(r.status) timedOut=\(r.timedOut) seconds=\(String(format: "%.1f", Date().timeIntervalSince(started))) chars=\(text.count) stderr=\(r.err.trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
+
         if r.status == 0, !text.isEmpty {
             copy(text)
             lastText = text
