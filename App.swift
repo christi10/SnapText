@@ -14,6 +14,11 @@ private let SELECTION_COLOR = NSColor(red: 0.49, green: 0.36, blue: 1.0, alpha: 
 private let TYPE_HOTKEY_KEYCODE = UInt32(kVK_ANSI_V)
 private let TYPE_HOTKEY_MODIFIERS = UInt32(controlKey | optionKey | cmdKey)
 private let TYPE_HOTKEY_LABEL = "⌃⌥⌘V"
+// Same, for Claude Code in a terminal: ⌃⌥⌘T. Line breaks go as Ctrl+J, which is a new line there whatever the terminal;
+// a terminal that does not pass Shift+Return would send the prompt at every line.
+private let TERMINAL_HOTKEY_KEYCODE = UInt32(kVK_ANSI_T)
+private let TERMINAL_HOTKEY_MODIFIERS = UInt32(controlKey | optionKey | cmdKey)
+private let TERMINAL_HOTKEY_LABEL = "⌃⌥⌘T"
 private let TYPE_DELAY_US: UInt32 = 8_000 // pause after each key event; raise it if the VM drops characters
 // Characters carried by one key event. 1 types letter by letter and works everywhere tested.
 // 16 is faster and the text appears in blocks, but a remote desktop in a browser passes blocks to some apps only
@@ -149,7 +154,7 @@ private final class CancelFlag: @unchecked Sendable {
 }
 
 // Sends the text as key presses. Line breaks and Tab go as real keys, everything else as a Unicode character.
-private func typeText(_ text: String, cancel: CancelFlag) async {
+private func typeText(_ text: String, terminal: Bool, cancel: CancelFlag) async {
     await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
         DispatchQueue.global(qos: .userInitiated).async {
             // The hotkey's own modifiers must be up, or the VM sees Ctrl+Alt+<every key>.
@@ -179,7 +184,12 @@ private func typeText(_ text: String, cancel: CancelFlag) async {
                 if cancel.cancelled { break }
                 if ch == "\n" || ch == "\r\n" || ch == "\r" {
                     flush()
-                    if TYPE_NEWLINE_WITH_SHIFT {
+                    if terminal {
+                        post(kVK_Control, true, flags: .maskControl)
+                        post(kVK_ANSI_J, true, flags: .maskControl)
+                        post(kVK_ANSI_J, false, flags: .maskControl)
+                        post(kVK_Control, false)
+                    } else if TYPE_NEWLINE_WITH_SHIFT {
                         post(kVK_Shift, true, flags: .maskShift)
                         post(kVK_Return, true, flags: .maskShift)
                         post(kVK_Return, false, flags: .maskShift)
@@ -389,7 +399,7 @@ final class SnapStore: ObservableObject {
     }
 
     // Pressing the hotkey again while it types stops it.
-    func typeClipboard() {
+    func typeClipboard(terminal: Bool = false) {
         if let typingCancel {
             typingCancel.cancelled = true
             return
@@ -411,7 +421,7 @@ final class SnapStore: ObservableObject {
         let cancel = CancelFlag()
         typingCancel = cancel
         Task {
-            await typeText(text, cancel: cancel)
+            await typeText(text, terminal: terminal, cancel: cancel)
             typingCancel = nil
             phase = .idle
             busy = false
@@ -539,6 +549,7 @@ final class SnapStore: ObservableObject {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeyRef: EventHotKeyRef?
     private var typeHotKeyRef: EventHotKeyRef?
+    private var terminalHotKeyRef: EventHotKeyRef?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -551,6 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch id {
                 case 2: SnapStore.shared.typeClipboard()
                 case 3: SelectionOverlay.shared.cancel()
+                case 4: SnapStore.shared.typeClipboard(terminal: true)
                 default: SnapStore.shared.capture()
                 }
             }
@@ -572,6 +584,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SnapStore.shared.error = "Could not register \(TYPE_HOTKEY_LABEL) (status \(typeStatus)) — another app may own it"
             SnapStore.shared.phase = .failed
         }
+
+        let terminalId = EventHotKeyID(signature: OSType(0x534E_5054), id: 4)
+        let terminalStatus = RegisterEventHotKey(TERMINAL_HOTKEY_KEYCODE, TERMINAL_HOTKEY_MODIFIERS, terminalId, GetApplicationEventTarget(), 0, &terminalHotKeyRef)
+        if terminalStatus != noErr {
+            SnapStore.shared.error = "Could not register \(TERMINAL_HOTKEY_LABEL) (status \(terminalStatus)) — another app may own it"
+            SnapStore.shared.phase = .failed
+        }
     }
 }
 
@@ -581,6 +600,7 @@ struct MenuContent: View {
     var body: some View {
         Button("Capture  \(HOTKEY_LABEL)") { store.capture() }
         Text("Type clipboard into the focused window  \(TYPE_HOTKEY_LABEL)")
+        Text("Same into Claude Code in a terminal  \(TERMINAL_HOTKEY_LABEL)")
         Divider()
         if let err = store.error {
             Text("Error: \(preview(err))")
