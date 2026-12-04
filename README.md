@@ -46,7 +46,6 @@ To start it at login, add `SnapText.app` in System Settings → General → Logi
 |---|---|
 | ⌘⇧2 | Select a region. Its text goes to the clipboard. Esc or a right-click cancels. |
 | ⌃⌥⌘V | Types the clipboard into the focused window, key by key. Press it again to stop. |
-| ⌃⌥⌘T | The same, for Claude Code running in a terminal: line breaks are sent as Ctrl+J. |
 
 The selection does not look like the system screenshot tool, so you always know which one you started: the screen dims, the pointer is a violet crosshair with a **T** badge, and the region gets a dashed violet frame labelled `SnapText` with its size.
 
@@ -67,8 +66,8 @@ This is reading an image, not a real copy. Check long identifiers, hashes and to
 When the clipboard does not reach the other machine, the keyboard still does. This hotkey sends the clipboard text as key presses to whatever window has focus.
 
 - Use it only where a normal paste is impossible. On the Mac itself, paste with ⌘V.
-- Line breaks are sent as Shift+Return: a new line that does not send the message in a chat box and does not run the line in PowerShell. Some programs treat it differently (a spreadsheet moves up a cell, `cmd.exe` runs the line), so try it in a plain text editor first. Set `TYPE_NEWLINE_WITH_SHIFT` to `false` for plain Return.
-- In a terminal, use ⌃⌥⌘T for a Claude Code prompt. Many terminals pass Shift+Return on as a plain Return, so ⌃⌥⌘V would send the prompt at every line. Ctrl+J is a new line in Claude Code whatever the terminal. Other programs do something else with Ctrl+J, so keep ⌃⌥⌘V for chat boxes and editors.
+- Line breaks are sent as Ctrl+J, which is a new line in a Claude Code prompt whatever the terminal. Other programs may do something else with Ctrl+J (a browser on Windows opens its downloads), so try it in the program you need first.
+- For chat boxes such as Teams, set `TYPE_NEWLINE` to `.shiftReturn`: a new line that does not send the message and does not run the line in PowerShell. Many terminals pass Shift+Return on as a plain Return, which sends a Claude Code prompt at every line. `.plainReturn` sends plain Return.
 - Tabs are sent as Tab, which moves to the next field in a form.
 - Editors that auto-indent or auto-close brackets will mangle typed code.
 - Works with a Windows VM opened in the browser (Windows App web client in Edge). Characters are sent as Unicode. In the Windows App for Mac, if they come out wrong, set Connections → Keyboard Mode → Unicode. Other remote desktop clients are untested.
@@ -82,7 +81,7 @@ macOS asks for each one the first time it is needed. Grant it, then accept **Qui
 | Permission | Needed for |
 |---|---|
 | Screen & System Audio Recording | ⌘⇧2 |
-| Accessibility | ⌃⌥⌘V, ⌃⌥⌘T |
+| Accessibility | ⌃⌥⌘V |
 
 When you build from source, `build.sh` signs the app with your Apple Development certificate if you have one, so the grants survive rebuilds. Without one it signs ad hoc, and macOS asks again after every rebuild.
 
@@ -95,10 +94,9 @@ Everything is a constant at the top of `App.swift`. Rebuild after changing one.
 | `HOTKEY_KEYCODE`, `HOTKEY_MODIFIERS`, `HOTKEY_LABEL` | ⌘⇧2 | Capture hotkey |
 | `SELECTION_COLOR` | violet | Colour of the selection frame, pointer and labels |
 | `TYPE_HOTKEY_KEYCODE`, `TYPE_HOTKEY_MODIFIERS`, `TYPE_HOTKEY_LABEL` | ⌃⌥⌘V | Typing hotkey |
-| `TERMINAL_HOTKEY_KEYCODE`, `TERMINAL_HOTKEY_MODIFIERS`, `TERMINAL_HOTKEY_LABEL` | ⌃⌥⌘T | Typing hotkey for Claude Code in a terminal |
 | `TYPE_DELAY_US` | `8000` | Pause after each key event, in microseconds |
 | `TYPE_CHUNK_UNITS` | `1` | Characters carried by one key event. `16` is faster, but some apps in a browser remote desktop receive no text |
-| `TYPE_NEWLINE_WITH_SHIFT` | `true` | Send line breaks as Shift+Return instead of Return |
+| `TYPE_NEWLINE` | `.ctrlJ` | Key sent for a line break: `.ctrlJ`, `.shiftReturn` or `.plainReturn` |
 | `TYPE_NEWLINE_DELAY_US` | `120000` | Extra pause after a line break, so the next keys are not dropped |
 | `CLAUDE_CANDIDATES` | `~/.local/bin/claude`, `~/.claude/local/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude` | Where the Claude Code CLI is looked for, in order, before asking the login shell |
 | `MODEL` | `sonnet` | Model that reads the screenshot |
