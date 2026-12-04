@@ -14,7 +14,7 @@ private let SELECTION_COLOR = NSColor(red: 0.49, green: 0.36, blue: 1.0, alpha: 
 private let TYPE_HOTKEY_KEYCODE = UInt32(kVK_ANSI_V)
 private let TYPE_HOTKEY_MODIFIERS = UInt32(controlKey | optionKey | cmdKey)
 private let TYPE_HOTKEY_LABEL = "⌃⌥⌘V"
-private let TYPE_DELAY_US: UInt32 = 4_000 // pause after each key event; raise it if the VM drops characters
+private let TYPE_DELAY_US: UInt32 = 8_000 // pause after each key event; raise it if the VM drops characters
 // Characters carried by one key event. 1 types letter by letter and works everywhere tested.
 // 16 is faster and the text appears in blocks, but a remote desktop in a browser passes blocks to some apps only
 // (Notepad got them, Teams got just the line breaks).
@@ -22,7 +22,7 @@ private let TYPE_CHUNK_UNITS = 1
 // Line breaks go as Shift+Return: a new line that does not send the message in a chat box or run the line in PowerShell.
 // Set to false for plain Return (needed for typing table rows into a spreadsheet).
 private let TYPE_NEWLINE_WITH_SHIFT = true
-private let TYPE_NEWLINE_DELAY_US: UInt32 = 50_000 // extra pause after a line break; apps drop the next keys while they handle it
+private let TYPE_NEWLINE_DELAY_US: UInt32 = 120_000 // extra pause after a line break; apps drop the next keys while they handle it
 
 // Where the Claude Code CLI is looked for, in order. If none exists, the login shell is asked (`command -v claude`).
 private let CLAUDE_CANDIDATES = ["~/.local/bin/claude", "~/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
