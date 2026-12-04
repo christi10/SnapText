@@ -15,9 +15,10 @@ private let TYPE_HOTKEY_KEYCODE = UInt32(kVK_ANSI_V)
 private let TYPE_HOTKEY_MODIFIERS = UInt32(controlKey | optionKey | cmdKey)
 private let TYPE_HOTKEY_LABEL = "⌃⌥⌘V"
 private let TYPE_DELAY_US: UInt32 = 4_000 // pause after each key event; raise it if the VM drops characters
-// Characters carried by one key event. More is faster and the text appears in blocks instead of letter by letter.
-// Set to 1 if the receiving app shows only the first character of each block.
-private let TYPE_CHUNK_UNITS = 16
+// Characters carried by one key event. 1 types letter by letter and works everywhere tested.
+// 16 is faster and the text appears in blocks, but a remote desktop in a browser passes blocks to some apps only
+// (Notepad got them, Teams got just the line breaks).
+private let TYPE_CHUNK_UNITS = 1
 // Line breaks go as Shift+Return: a new line that does not send the message in a chat box or run the line in PowerShell.
 // Set to false for plain Return (needed for typing table rows into a spreadsheet).
 private let TYPE_NEWLINE_WITH_SHIFT = true

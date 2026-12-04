@@ -69,8 +69,8 @@ When the clipboard does not reach the other machine, the keyboard still does. Th
 - Line breaks are sent as Shift+Return: a new line that does not send the message in a chat box and does not run the line in PowerShell. Some programs treat it differently (a spreadsheet moves up a cell, `cmd.exe` runs the line), so try it in a plain text editor first. Set `TYPE_NEWLINE_WITH_SHIFT` to `false` for plain Return.
 - Tabs are sent as Tab, which moves to the next field in a form.
 - Editors that auto-indent or auto-close brackets will mangle typed code.
-- Works with a Windows VM in Microsoft's Windows App. Characters are sent as Unicode; if they come out wrong there, set Connections → Keyboard Mode → Unicode. Other remote desktop clients are untested.
-- Text is sent in blocks of 16 characters, so a page appears in a second or two instead of letter by letter. If the receiving app shows only the first character of each block, set `TYPE_CHUNK_UNITS` to `1`.
+- Works with a Windows VM opened in the browser (Windows App web client in Edge). Characters are sent as Unicode. In the Windows App for Mac, if they come out wrong, set Connections → Keyboard Mode → Unicode. Other remote desktop clients are untested.
+- Text is typed one character per key event, about 120 characters a second. `TYPE_CHUNK_UNITS` set to `16` sends blocks instead, which is much faster, but a remote desktop opened in a browser passes blocks to some apps only: Notepad received them, Teams received just the line breaks.
 - If characters go missing, raise `TYPE_DELAY_US` in `App.swift`. If they go missing only at the start of a line, raise `TYPE_NEWLINE_DELAY_US`.
 
 ## Permissions
@@ -94,7 +94,7 @@ Everything is a constant at the top of `App.swift`. Rebuild after changing one.
 | `SELECTION_COLOR` | violet | Colour of the selection frame, pointer and labels |
 | `TYPE_HOTKEY_KEYCODE`, `TYPE_HOTKEY_MODIFIERS`, `TYPE_HOTKEY_LABEL` | ⌃⌥⌘V | Typing hotkey |
 | `TYPE_DELAY_US` | `4000` | Pause after each key event, in microseconds |
-| `TYPE_CHUNK_UNITS` | `16` | Characters carried by one key event. `1` types letter by letter |
+| `TYPE_CHUNK_UNITS` | `1` | Characters carried by one key event. `16` is faster, but some apps in a browser remote desktop receive no text |
 | `TYPE_NEWLINE_WITH_SHIFT` | `true` | Send line breaks as Shift+Return instead of Return |
 | `TYPE_NEWLINE_DELAY_US` | `50000` | Extra pause after a line break, so the next keys are not dropped |
 | `CLAUDE_CANDIDATES` | `~/.local/bin/claude`, `~/.claude/local/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude` | Where the Claude Code CLI is looked for, in order, before asking the login shell |
